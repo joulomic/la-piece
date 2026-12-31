@@ -26,5 +26,11 @@ Ouvre l’URL affichée.
 4. Additionner deux nombres, puis compléter avec des zéros devant.
 5. Lire une phrase et recopier les nombres dans l’ordre.
 6. Ranger quatre chiffres du plus petit au plus grand.
+7. Déchiffrer des lettres avec une règle plus courte.
+8. Remplacer chaque chiffre pair par sa moitié.
+9. Lire le tableau, puis la petite phrase du livre.
+10. Compter les livres de la pièce.
+11. Trouver le chiffre manquant d’une suite.
+12. Déchiffrer, puis lire à l’envers.
 
 Le bouton **Feuille** permet de noter les chiffres.

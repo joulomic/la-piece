@@ -4,7 +4,7 @@ const ALPHABET_HELP = [
   "G=7  H=8  I=9",
 ].join("\n");
 
-const LAST_LEVEL = 6;
+const LAST_LEVEL = 12;
 const ROOM = { w: 480, h: 420 };
 const PLAYER_RADIUS = 14;
 const INTERACT_RANGE = 52;
@@ -54,6 +54,8 @@ function makeLevel2Puzzle() {
     board: "Déchiffre, si tu peux.",
     bookLetters: letters.join(" "),
     bookText: "",
+    secretIntro: "Chaque lettre cache sa place dans l’alphabet.",
+    secretHelp: true,
     code,
   };
 }
@@ -108,13 +110,105 @@ function makeLevel6Puzzle() {
   };
 }
 
+function randomLetters() {
+  return Array.from({ length: 4 }, () =>
+    String.fromCharCode(65 + randomInt(0, 8)),
+  );
+}
+
+function lettersToCode(letters) {
+  return letters.map((letter) => String(letter.charCodeAt(0) - 64)).join("");
+}
+
+function makeLevel7Puzzle() {
+  const letters = randomLetters();
+  return {
+    board: "Déchiffre, si tu peux.",
+    bookLetters: letters.join(" "),
+    bookText: "",
+    secretIntro: "A=1. Ensuite, chaque lettre avance de 1.",
+    secretHelp: false,
+    code: lettersToCode(letters),
+  };
+}
+
+function makeLevel8Puzzle() {
+  const digits = Array.from({ length: 4 }, () => randomInt(0, 4) * 2);
+  return {
+    board: "Chaque chiffre devient sa moitié.",
+    bookLetters: "",
+    bookText: digits.join(""),
+    code: digits.map((digit) => String(digit / 2)).join(""),
+  };
+}
+
+function makeLevel9Puzzle() {
+  const shown = Array.from({ length: 4 }, () => randomInt(1, 9)).join("");
+  const code = shown
+    .split("")
+    .map((digit) => String(Number(digit) - 1))
+    .join("");
+  return {
+    board: "Le code est dans le livre.",
+    bookLetters: "",
+    bookText: shown,
+    bookNote: "Sauf que tout est faux. Enlève 1 à chaque chiffre.",
+    code,
+  };
+}
+
+function makeLevel10Puzzle() {
+  const rest = Array.from({ length: 3 }, () => String(randomInt(0, 9)));
+  return {
+    board: "Le premier chiffre est le nombre de livres dans la pièce.",
+    bookLetters: "",
+    bookText: `? ${rest.join(" ")}`,
+    bookNote: "Le ? est le nombre de livres.",
+    secretIntro: "Je suis un livre de cette pièce.",
+    secretHelp: false,
+    code: `2${rest.join("")}`,
+  };
+}
+
+function makeLevel11Puzzle() {
+  const start = randomInt(0, 3);
+  const digits = [start, start + 2, start + 4, start + 6].map(String);
+  const hole = randomInt(0, 3);
+  const shown = digits.map((digit, index) => (index === hole ? "_" : digit));
+  return {
+    board: "Chaque nombre ajoute 2.",
+    bookLetters: "",
+    bookText: shown.join(" "),
+    code: digits.join(""),
+  };
+}
+
+function makeLevel12Puzzle() {
+  const letters = randomLetters();
+  const decoded = lettersToCode(letters);
+  return {
+    board: "Déchiffre, puis lis à l’envers.",
+    bookLetters: letters.join(" "),
+    bookText: "",
+    secretIntro: "Chaque lettre cache sa place dans l’alphabet.",
+    secretHelp: true,
+    code: decoded.split("").reverse().join(""),
+  };
+}
+
 function makePuzzle(level) {
   if (level === 1) return makeLevel1Puzzle();
   if (level === 2) return makeLevel2Puzzle();
   if (level === 3) return makeLevel3Puzzle();
   if (level === 4) return makeLevel4Puzzle();
   if (level === 5) return makeLevel5Puzzle();
-  return makeLevel6Puzzle();
+  if (level === 6) return makeLevel6Puzzle();
+  if (level === 7) return makeLevel7Puzzle();
+  if (level === 8) return makeLevel8Puzzle();
+  if (level === 9) return makeLevel9Puzzle();
+  if (level === 10) return makeLevel10Puzzle();
+  if (level === 11) return makeLevel11Puzzle();
+  return makeLevel12Puzzle();
 }
 
 function objectsForLevel() {
@@ -125,7 +219,7 @@ function objectsForLevel() {
     { id: "door", label: "Porte", x: 208, y: 368, w: 64, h: 52 },
   ];
 
-  if (state.level === 2) {
+  if ([2, 7, 10, 12].includes(state.level)) {
     if (state.secretBookRead) {
       items.push({ id: "secret-book", label: "Vieux livre", x: 200, y: 300, w: 36, h: 52 });
     } else {
@@ -337,7 +431,16 @@ function currentMove() {
 }
 
 function updateNearby() {
-  state.nearby = objectsForLevel().find((item) => isNear(item)) || null;
+  const nearbyItems = objectsForLevel().filter((item) => isNear(item));
+  nearbyItems.sort((a, b) => {
+    const dist = (item) =>
+      Math.hypot(
+        state.player.x - (item.x + item.w / 2),
+        state.player.y - (item.y + item.h / 2),
+      );
+    return dist(a) - dist(b);
+  });
+  state.nearby = nearbyItems[0] || null;
   updatePrompt();
 }
 
@@ -559,7 +662,7 @@ function renderEnd() {
   app.innerHTML = `
     <section class="screen">
       <h1>Bravo</h1>
-      <p>Tu as ouvert les six premières pièces. La suite des niveaux arrivera plus tard.</p>
+      <p>Tu as ouvert les douze pièces. Bravo, tu as fini La Pièce.</p>
       <button class="primary" data-action="start">Rejouer</button>
     </section>
   `;
@@ -586,11 +689,15 @@ function overlayHtml() {
       : state.puzzle.bookMode === "text"
         ? `<p>${state.puzzle.bookText}</p>`
         : `<p class="letters">${state.puzzle.bookText}</p>`;
+    const note = state.puzzle.bookNote
+      ? `<p class="book-note">${state.puzzle.bookNote}</p>`
+      : "";
     return `
       <div class="overlay" data-action="close-overlay">
         <div class="panel" data-stop>
           <h2>Livre</h2>
           ${content}
+          ${note}
           <button class="primary" data-action="close-overlay">Fermer</button>
         </div>
       </div>
@@ -615,8 +722,12 @@ function overlayHtml() {
       <div class="overlay" data-action="close-overlay">
         <div class="panel" data-stop>
           <h2>Vieux livre</h2>
-          <p>Chaque lettre cache sa place dans l’alphabet.</p>
-          <p class="alphabet">${ALPHABET_HELP.replaceAll("\n", "<br>")}</p>
+          <p>${state.puzzle.secretIntro || "Chaque lettre cache sa place dans l’alphabet."}</p>
+          ${
+            state.puzzle.secretHelp === false
+              ? ""
+              : `<p class="alphabet">${ALPHABET_HELP.replaceAll("\n", "<br>")}</p>`
+          }
           <button class="primary" data-action="close-overlay">Fermer</button>
         </div>
       </div>

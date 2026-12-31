@@ -385,6 +385,12 @@ button {
   border-radius: 10px;
 }
 
+.panel .book-note {
+  margin-top: 4px;
+  font-size: 0.88rem;
+  color: #6a5644;
+}
+
 .code-display {
   min-height: 48px;
   margin-bottom: 10px;
