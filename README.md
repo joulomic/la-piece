@@ -10,7 +10,11 @@ npm install
 npm run dev
 ```
 
+`npm run dev` allume le jeu et la base des pseudos.
+
 Ouvre l’URL affichée.
+
+Au premier écran, choisis un pseudo et un mot secret. Le pseudo reste pris : un autre joueur ne peut pas l’utiliser. Le bouton **Amis** sert à inviter un joueur, puis à accepter ou refuser une invitation.
 
 ## Contrôles
 

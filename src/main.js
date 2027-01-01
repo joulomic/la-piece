@@ -1,4 +1,14 @@
 import {
+  answerInvite,
+  fetchMe,
+  fetchSocial,
+  login,
+  register,
+  saveToken,
+  savedToken,
+  sendInvite,
+} from "./account.js";
+import {
   disposeRoom3D,
   drawRoom3D,
   mountRoom3D,
@@ -18,7 +28,12 @@ const PLAYER_RADIUS = 14;
 const INTERACT_RANGE = 52;
 
 const state = {
-  screen: "title",
+  screen: "account",
+  pseudo: "",
+  accountMode: "create",
+  accountMessage: "",
+  social: { incoming: [], outgoing: [], friends: [] },
+  invitePseudo: "",
   level: 1,
   hearts: 3,
   overlay: null,
@@ -860,15 +875,92 @@ function canvasPoint(canvas, event) {
   };
 }
 
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function renderAccount() {
+  stopLoop();
+  disposeRoom3D();
+  const creating = state.accountMode === "create";
+  app.innerHTML = `
+    <section class="screen">
+      <h1>La Pièce</h1>
+      <p>${creating ? "Choisis un pseudo. Personne d’autre ne pourra le prendre." : "Reviens avec ton pseudo et ton mot secret."}</p>
+      <form class="account-form" data-account>
+        <label>Pseudo
+          <input name="pseudo" maxlength="16" autocomplete="username" required />
+        </label>
+        <label>Mot secret
+          <input name="password" type="password" maxlength="40" autocomplete="${creating ? "new-password" : "current-password"}" required />
+        </label>
+        <button class="primary" type="submit">${creating ? "Créer mon pseudo" : "Entrer"}</button>
+      </form>
+      <p class="feedback">${escapeHtml(state.accountMessage)}</p>
+      <button class="ghost light" data-action="toggle-account">
+        ${creating ? "J’ai déjà un pseudo" : "Créer un nouveau pseudo"}
+      </button>
+    </section>
+  `;
+}
+
 function renderTitle() {
   stopLoop();
   disposeRoom3D();
   app.innerHTML = `
     <section class="screen">
       <h1>La Pièce</h1>
-      <p>Tu entres dans une salle. Marche, lis, cherche, réfléchis. Un cadenas attend le bon code.</p>
+      <p>Bonjour ${escapeHtml(state.pseudo)}. Tu entres dans une salle. Marche, lis, cherche, réfléchis. Un cadenas attend le bon code.</p>
       <p class="hint">Ordinateur : flèches ou ZQSD pour marcher. La vue tourne dans le sens de la marche. Bouge la souris pour regarder autour, sans cliquer. Téléphone : pad, ou touche un endroit pour y aller. Glisse un doigt pour regarder. Approche-toi d’un objet, puis Regarder. Le bouton 2D remet l’ancienne vue.</p>
       <button class="primary" data-action="start">Entrer</button>
+      <button class="ghost light" data-action="friends">Amis</button>
+      <button class="ghost light" data-action="logout">Changer de pseudo</button>
+    </section>
+  `;
+}
+
+function renderFriends() {
+  stopLoop();
+  disposeRoom3D();
+  const incoming = state.social.incoming
+    .map(
+      (invite) => `
+        <li>
+          <span>${escapeHtml(invite.pseudo)}</span>
+          <button class="small" data-action="accept-invite" data-id="${escapeHtml(invite.id)}">Accepter</button>
+          <button class="small" data-action="decline-invite" data-id="${escapeHtml(invite.id)}">Refuser</button>
+        </li>
+      `,
+    )
+    .join("");
+  const outgoing = state.social.outgoing
+    .map((invite) => `<li><span>${escapeHtml(invite.pseudo)}</span><em>en attente</em></li>`)
+    .join("");
+  const friends = state.social.friends
+    .map((friend) => `<li><span>${escapeHtml(friend.pseudo)}</span></li>`)
+    .join("");
+  app.innerHTML = `
+    <section class="screen">
+      <h1>Amis</h1>
+      <p>Invite un joueur avec son pseudo.</p>
+      <form class="account-form" data-invite>
+        <label>Pseudo de ton ami
+          <input name="pseudo" maxlength="16" value="${escapeHtml(state.invitePseudo)}" required />
+        </label>
+        <button class="primary" type="submit">Inviter</button>
+      </form>
+      <p class="feedback">${escapeHtml(state.accountMessage)}</p>
+      <h2>Invitations reçues</h2>
+      <ul class="social-list">${incoming || "<li>Aucune invitation.</li>"}</ul>
+      <h2>Invitations envoyées</h2>
+      <ul class="social-list">${outgoing || "<li>Aucune invitation envoyée.</li>"}</ul>
+      <h2>Mes amis</h2>
+      <ul class="social-list">${friends || "<li>Pas encore d’ami.</li>"}</ul>
+      <button class="ghost light" data-action="title">Retour</button>
     </section>
   `;
 }
@@ -1061,9 +1153,32 @@ function renderPlay() {
 }
 
 function render() {
-  if (state.screen === "title") renderTitle();
+  if (state.screen === "account") renderAccount();
+  else if (state.screen === "title") renderTitle();
+  else if (state.screen === "friends") renderFriends();
   else if (state.screen === "end") renderEnd();
   else renderPlay();
+}
+
+async function loadSocial() {
+  state.social = await fetchSocial();
+}
+
+async function boot() {
+  if (!savedToken()) {
+    state.screen = "account";
+    render();
+    return;
+  }
+  try {
+    const data = await fetchMe();
+    state.pseudo = data.player.pseudo;
+    state.screen = "title";
+  } catch {
+    saveToken("");
+    state.screen = "account";
+  }
+  render();
 }
 
 function setStickFromDir(dir, pressed) {
@@ -1124,6 +1239,47 @@ app.addEventListener("click", (event) => {
 
   const action = actionEl.dataset.action;
   if (action === "start") startLevel(1);
+  if (action === "toggle-account") {
+    state.accountMode = state.accountMode === "create" ? "login" : "create";
+    state.accountMessage = "";
+    renderAccount();
+  }
+  if (action === "friends") {
+    state.accountMessage = "";
+    loadSocial()
+      .then(() => {
+        state.screen = "friends";
+        renderFriends();
+      })
+      .catch((error) => {
+        state.accountMessage = error.message;
+        renderTitle();
+      });
+  }
+  if (action === "title") {
+    state.screen = "title";
+    state.accountMessage = "";
+    renderTitle();
+  }
+  if (action === "logout") {
+    saveToken("");
+    state.pseudo = "";
+    state.screen = "account";
+    state.accountMessage = "";
+    renderAccount();
+  }
+  if (action === "accept-invite" || action === "decline-invite") {
+    answerInvite(actionEl.dataset.id, action === "accept-invite" ? "accept" : "decline")
+      .then(() => loadSocial())
+      .then(() => {
+        state.accountMessage = action === "accept-invite" ? "Invitation acceptée." : "Invitation refusée.";
+        renderFriends();
+      })
+      .catch((error) => {
+        state.accountMessage = error.message;
+        renderFriends();
+      });
+  }
   if (action === "notes") openOverlay("notes");
   if (action === "view" && state.view !== "flat") {
     setView(state.view === "follow" ? "eyes" : "follow");
@@ -1299,6 +1455,45 @@ window.addEventListener("keydown", (event) => {
 
 app.addEventListener("input", (event) => {
   if (event.target.matches(".notes")) state.notes = event.target.value;
+  if (event.target.matches("[data-invite] input")) state.invitePseudo = event.target.value;
+});
+
+app.addEventListener("submit", async (event) => {
+  const accountForm = event.target.closest("[data-account]");
+  const inviteForm = event.target.closest("[data-invite]");
+  if (!accountForm && !inviteForm) return;
+  event.preventDefault();
+
+  if (accountForm) {
+    const pseudo = accountForm.pseudo.value;
+    const password = accountForm.password.value;
+    try {
+      const data =
+        state.accountMode === "create"
+          ? await register(pseudo, password)
+          : await login(pseudo, password);
+      saveToken(data.token);
+      state.pseudo = data.player.pseudo;
+      state.accountMessage = "";
+      state.screen = "title";
+      renderTitle();
+    } catch (error) {
+      state.accountMessage = error.message;
+      renderAccount();
+    }
+    return;
+  }
+
+  state.invitePseudo = inviteForm.pseudo.value;
+  try {
+    await sendInvite(state.invitePseudo);
+    state.invitePseudo = "";
+    state.accountMessage = "Invitation envoyée.";
+    await loadSocial();
+  } catch (error) {
+    state.accountMessage = error.message;
+  }
+  renderFriends();
 });
 
 window.addEventListener("keyup", (event) => {
@@ -1306,4 +1501,4 @@ window.addEventListener("keyup", (event) => {
   state.keys.delete(event.key);
 });
 
-render();
+boot();

@@ -510,3 +510,73 @@ button {
   font-size: 0.92rem;
   opacity: 0.8;
 }
+
+.account-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.account-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #f4ead7;
+}
+
+.account-form input {
+  min-height: 46px;
+  padding: 8px 10px;
+  border: 2px solid #d8c4a0;
+  border-radius: 10px;
+  background: #fffaf0;
+  color: var(--ink);
+  font: inherit;
+}
+
+.screen .ghost.light {
+  max-width: 240px;
+  color: #f4ead7;
+}
+
+.screen h2 {
+  margin: 8px 0 0;
+  font-size: 1.05rem;
+}
+
+.social-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.social-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(244, 234, 215, 0.08);
+}
+
+.social-list span {
+  flex: 1;
+}
+
+.social-list em {
+  opacity: 0.75;
+  font-style: normal;
+}
+
+.small {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: #7a4e2d;
+  color: #f8efe0;
+}
