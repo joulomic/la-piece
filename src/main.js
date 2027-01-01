@@ -1,3 +1,11 @@
+import {
+  disposeRoom3D,
+  drawRoom3D,
+  mountRoom3D,
+  pickRoom3D,
+  resizeRoom3D,
+} from "./room3d.js";
+
 const ALPHABET_HELP = [
   "A=1  B=2  C=3",
   "D=4  E=5  F=6",
@@ -20,13 +28,19 @@ const state = {
   secretBookRead: false,
   notes: "",
   puzzle: null,
-  player: { x: 240, y: 300, facing: "up" },
+  player: { x: 240, y: 250, facing: "up", vx: 0, vy: 0 },
   keys: new Set(),
   stick: { x: 0, y: 0 },
   target: null,
   nearby: null,
   doorOpen: false,
   loopId: 0,
+  view: "follow",
+  yaw: 0,
+  pitch: -0.18,
+  facingAngle: 0,
+  walkPhase: 0,
+  walkAmount: 0,
 };
 
 const app = document.querySelector("#app");
@@ -241,12 +255,17 @@ function startLevel(level) {
   state.secretBookRead = false;
   state.notes = "";
   state.puzzle = makePuzzle(level);
-  state.player = { x: 240, y: 300, facing: "up" };
+  state.player = { x: 240, y: 250, facing: "up", vx: 0, vy: 0 };
   state.keys.clear();
   state.stick = { x: 0, y: 0 };
   state.target = null;
   state.nearby = null;
   state.doorOpen = false;
+  state.yaw = 0;
+  state.facingAngle = 0;
+  state.walkPhase = 0;
+  state.walkAmount = 0;
+  state.pitch = state.view === "eyes" ? 0 : -0.18;
   render();
 }
 
@@ -387,19 +406,61 @@ function blocked(x, y) {
   });
 }
 
-function movePlayer(dx, dy) {
-  if (!dx && !dy) return;
-  const length = Math.hypot(dx, dy) || 1;
-  const stepX = (dx / length) * 2.6;
-  const stepY = (dy / length) * 2.6;
-  const nextX = state.player.x + stepX;
-  const nextY = state.player.y + stepY;
+function angleDiff(from, to) {
+  let diff = to - from;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
 
+function turnToward(current, target, amount) {
+  const diff = angleDiff(current, target);
+  if (Math.abs(diff) <= amount) return target;
+  return current + Math.sign(diff) * amount;
+}
+
+function faceFromMove(dx, dy) {
+  if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? "right" : "left";
+  return dy > 0 ? "down" : "up";
+}
+
+function updateMotion() {
+  const move = currentMove();
+  const maxSpeed = 2.35;
+  let wishX = 0;
+  let wishY = 0;
+  if (move.dx || move.dy) {
+    const length = Math.hypot(move.dx, move.dy) || 1;
+    wishX = (move.dx / length) * maxSpeed;
+    wishY = (move.dy / length) * maxSpeed;
+  }
+
+  const blend = move.dx || move.dy ? 0.22 : 0.16;
+  state.player.vx += (wishX - state.player.vx) * blend;
+  state.player.vy += (wishY - state.player.vy) * blend;
+  if (Math.hypot(state.player.vx, state.player.vy) < 0.05) {
+    state.player.vx = 0;
+    state.player.vy = 0;
+  }
+
+  const nextX = state.player.x + state.player.vx;
+  const nextY = state.player.y + state.player.vy;
   if (!blocked(nextX, state.player.y)) state.player.x = nextX;
+  else state.player.vx = 0;
   if (!blocked(state.player.x, nextY)) state.player.y = nextY;
+  else state.player.vy = 0;
 
-  if (Math.abs(dx) > Math.abs(dy)) state.player.facing = dx > 0 ? "right" : "left";
-  else state.player.facing = dy > 0 ? "down" : "up";
+  const speed = Math.hypot(state.player.vx, state.player.vy);
+  state.walkAmount += ((speed > 0.08 ? speed / maxSpeed : 0) - state.walkAmount) * 0.18;
+  if (speed > 0.12) {
+    state.walkPhase += 0.16 + speed * 0.07;
+    state.player.facing = faceFromMove(state.player.vx, state.player.vy);
+    const face = Math.atan2(state.player.vx, -state.player.vy);
+    state.facingAngle = turnToward(state.facingAngle, face, 0.16);
+    if (state.view !== "flat") {
+      state.yaw = turnToward(state.yaw, state.facingAngle, 0.12);
+    }
+  }
 }
 
 function currentMove() {
@@ -486,19 +547,85 @@ function drawRoom(canvas) {
   ctx.translate(view.ox, view.oy);
   ctx.scale(view.scale, view.scale);
 
-  ctx.fillStyle = "#6b4a32";
+  ctx.fillStyle = "#6d4326";
   ctx.fillRect(0, 0, ROOM.w, ROOM.h);
-  ctx.fillStyle = "#c4a574";
+  ctx.fillStyle = "#e6d3b4";
   ctx.fillRect(28, 28, ROOM.w - 56, ROOM.h - 56);
 
-  ctx.strokeStyle = "rgba(90, 58, 30, 0.12)";
+  ctx.fillStyle = "rgba(168, 122, 78, 0.12)";
+  for (let x = 40; x < ROOM.w - 40; x += 18) {
+    ctx.fillRect(x, 32, 7, ROOM.h - 64);
+  }
+
+  ctx.fillStyle = "#8a5630";
+  ctx.fillRect(36, 36, ROOM.w - 72, ROOM.h - 72);
+  ctx.strokeStyle = "rgba(50, 28, 12, 0.28)";
   ctx.lineWidth = 2;
-  for (let x = 48; x < ROOM.w - 40; x += 46) {
+  for (let y = 48; y < ROOM.h - 48; y += 22) {
     ctx.beginPath();
-    ctx.moveTo(x, 36);
-    ctx.lineTo(x, ROOM.h - 36);
+    ctx.moveTo(40, y);
+    ctx.lineTo(ROOM.w - 40, y);
     ctx.stroke();
   }
+
+  ctx.fillStyle = "#8d3f38";
+  ctx.fillRect(ROOM.w / 2 - 78, ROOM.h / 2 - 48, 156, 96);
+  ctx.strokeStyle = "#e8c98a";
+  ctx.lineWidth = 5;
+  ctx.strokeRect(ROOM.w / 2 - 70, ROOM.h / 2 - 40, 140, 80);
+  ctx.fillStyle = "#c45a4a";
+  ctx.beginPath();
+  ctx.moveTo(ROOM.w / 2, ROOM.h / 2 - 28);
+  ctx.lineTo(ROOM.w / 2 + 42, ROOM.h / 2);
+  ctx.lineTo(ROOM.w / 2, ROOM.h / 2 + 28);
+  ctx.lineTo(ROOM.w / 2 - 42, ROOM.h / 2);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "#6d4326";
+  ctx.fillRect(32, 148, 28, 78);
+  ctx.fillStyle = "#9ec4d8";
+  ctx.fillRect(38, 156, 16, 62);
+  ctx.strokeStyle = "#6d4326";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(38, 156, 16, 62);
+  ctx.beginPath();
+  ctx.moveTo(46, 156);
+  ctx.lineTo(46, 218);
+  ctx.moveTo(38, 187);
+  ctx.lineTo(54, 187);
+  ctx.stroke();
+  ctx.fillStyle = "#8d3f38";
+  ctx.fillRect(30, 146, 8, 18);
+  ctx.fillRect(54, 146, 8, 18);
+
+  ctx.fillStyle = "#6d4326";
+  ctx.fillRect(ROOM.w - 62, 214, 24, 78);
+  const shelfBooks = ["#8d3b32", "#3d628c", "#c9a227", "#2f6b3a"];
+  shelfBooks.forEach((color, index) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(ROOM.w - 58, 222 + index * 16, 16, 14);
+  });
+
+  ctx.fillStyle = "#8d5a3a";
+  ctx.beginPath();
+  ctx.arc(62, 348, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#3f7a45";
+  ctx.beginPath();
+  ctx.arc(62, 336, 12, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#6d4326";
+  ctx.fillRect(88, 78, 8, 28);
+  ctx.fillStyle = "#f0d7a2";
+  ctx.beginPath();
+  ctx.moveTo(78, 78);
+  ctx.lineTo(106, 78);
+  ctx.lineTo(98, 62);
+  ctx.lineTo(86, 62);
+  ctx.closePath();
+  ctx.fill();
 
   ctx.fillStyle = "#5c3820";
   ctx.fillRect(0, 0, ROOM.w, 28);
@@ -534,21 +661,27 @@ function drawRoom(canvas) {
       ctx.textAlign = "center";
       wrapText(ctx, state.puzzle.board, item.x + item.w / 2, item.y + 30, item.w - 16, 20);
     } else if (item.id === "lock") {
+      ctx.fillStyle = "#7a4e2d";
+      ctx.fillRect(item.x - 8, item.y + 28, item.w + 16, item.h - 22);
+      ctx.fillStyle = "#9a6438";
+      ctx.fillRect(item.x - 12, item.y + 24, item.w + 24, 8);
       ctx.fillStyle = "#c9a227";
-      ctx.fillRect(item.x, item.y + 18, item.w, item.h - 18);
+      ctx.fillRect(item.x, item.y + 8, item.w, item.h - 28);
       ctx.strokeStyle = "#e0c15a";
       ctx.lineWidth = 6;
       ctx.beginPath();
-      ctx.arc(item.x + item.w / 2, item.y + 20, 14, Math.PI, 0);
+      ctx.arc(item.x + item.w / 2, item.y + 12, 14, Math.PI, 0);
       ctx.stroke();
       ctx.fillStyle = "#5c4314";
       ctx.beginPath();
-      ctx.arc(item.x + item.w / 2, item.y + 40, 5, 0, Math.PI * 2);
+      ctx.arc(item.x + item.w / 2, item.y + 28, 5, 0, Math.PI * 2);
       ctx.fill();
     } else {
       ctx.fillStyle = item.id === "book" ? "#8d3b32" : "#3d628c";
       ctx.fillRect(item.x, item.y, item.w, item.h);
-      ctx.fillStyle = "#f7edd8";
+      ctx.fillStyle = "#f4ead7";
+      ctx.fillRect(item.x + 4, item.y + 4, item.w - 8, item.h - 8);
+      ctx.fillStyle = item.id === "book" ? "#8d3b32" : "#3d628c";
       ctx.font = "11px Palatino, Georgia, serif";
       ctx.textAlign = "center";
       ctx.fillText(item.id === "book" ? "LIVRE" : "CODE", item.x + item.w / 2, item.y + 30);
@@ -584,21 +717,35 @@ function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
 
 function drawPlayer(ctx) {
   const { x, y, facing } = state.player;
+  const bob = Math.abs(Math.sin(state.walkPhase)) * 2.2 * state.walkAmount;
+  const step = Math.sin(state.walkPhase) * 3 * state.walkAmount;
   ctx.fillStyle = "rgba(40, 24, 12, 0.25)";
   ctx.beginPath();
   ctx.ellipse(x, y + 14, 14, 6, 0, 0, Math.PI * 2);
   ctx.fill();
 
+  ctx.fillStyle = "#3a2418";
+  ctx.fillRect(x - 10, y + 10 - bob + step, 8, 5);
+  ctx.fillRect(x + 2, y + 10 - bob - step, 8, 5);
+  ctx.fillStyle = "#2f4d68";
+  ctx.fillRect(x - 9, y + 2 - bob, 7, 10);
+  ctx.fillRect(x + 2, y + 2 - bob, 7, 10);
   ctx.fillStyle = "#3d6b8c";
-  ctx.fillRect(x - 10, y - 6, 20, 20);
+  ctx.fillRect(x - 10, y - 8 - bob, 20, 14);
+  ctx.fillRect(x - 14, y - 6 - bob - step * 0.4, 5, 12);
+  ctx.fillRect(x + 9, y - 6 - bob + step * 0.4, 5, 12);
   ctx.fillStyle = "#f0d2b0";
   ctx.beginPath();
-  ctx.arc(x, y - 12, 10, 0, Math.PI * 2);
+  ctx.arc(x, y - 16 - bob, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#4a2d1c";
+  ctx.beginPath();
+  ctx.arc(x, y - 20 - bob, 10, Math.PI, 0);
   ctx.fill();
   ctx.fillStyle = "#2b2118";
   const eye = facing === "left" ? -3 : facing === "right" ? 3 : 0;
-  ctx.fillRect(x - 4 + eye, y - 14, 2, 2);
-  ctx.fillRect(x + 2 + eye, y - 14, 2, 2);
+  ctx.fillRect(x - 4 + eye, y - 16 - bob, 2, 2);
+  ctx.fillRect(x + 2 + eye, y - 16 - bob, 2, 2);
 }
 
 function resizeCanvas(canvas) {
@@ -611,16 +758,59 @@ function resizeCanvas(canvas) {
   }
 }
 
+function activeCanvas() {
+  return document.querySelector(state.view === "flat" ? "#room" : "#room3d");
+}
+
+function syncViewUi() {
+  const flat = document.querySelector("#room");
+  const room3d = document.querySelector("#room3d");
+  if (flat) flat.hidden = state.view !== "flat";
+  if (room3d) room3d.hidden = state.view === "flat";
+  const viewBtn = document.querySelector("[data-action='view']");
+  const modeBtn = document.querySelector("[data-action='mode']");
+  if (viewBtn) {
+    viewBtn.hidden = state.view === "flat";
+    viewBtn.textContent = state.view === "eyes" ? "Dos" : "Yeux";
+    viewBtn.setAttribute(
+      "aria-label",
+      state.view === "eyes" ? "Voir derrière le personnage" : "Voir par les yeux du personnage",
+    );
+  }
+  if (modeBtn) {
+    modeBtn.textContent = state.view === "flat" ? "3D" : "2D";
+    modeBtn.setAttribute(
+      "aria-label",
+      state.view === "flat" ? "Passer en 3D" : "Passer en 2D",
+    );
+  }
+}
+
+function setView(view) {
+  state.view = view;
+  state.pitch = view === "eyes" ? 0 : -0.18;
+  state.target = null;
+  lookDrag.pointers.clear();
+  lookDrag.moved = false;
+  lookDrag.lastMid = null;
+  syncViewUi();
+}
+
 function tick() {
-  const canvas = document.querySelector("#room");
-  if (!canvas || state.screen !== "play") return;
-  resizeCanvas(canvas);
+  if (state.screen !== "play") return;
+  const canvas = activeCanvas();
+  if (!canvas) {
+    state.loopId = window.requestAnimationFrame(tick);
+    return;
+  }
+  if (state.view === "flat") resizeCanvas(canvas);
+  else resizeRoom3D(canvas);
   if (!state.overlay) {
-    const move = currentMove();
-    movePlayer(move.dx, move.dy);
+    updateMotion();
     updateNearby();
   }
-  drawRoom(canvas);
+  if (state.view === "flat") drawRoom(canvas);
+  else drawRoom3D(state, objectsForLevel());
   state.loopId = window.requestAnimationFrame(tick);
 }
 
@@ -647,11 +837,12 @@ function canvasPoint(canvas, event) {
 
 function renderTitle() {
   stopLoop();
+  disposeRoom3D();
   app.innerHTML = `
     <section class="screen">
       <h1>La Pièce</h1>
       <p>Tu entres dans une salle. Marche, lis, cherche, réfléchis. Un cadenas attend le bon code.</p>
-      <p class="hint">Ordinateur : flèches ou ZQSD. Téléphone : pad ou touche un endroit pour y aller. Approche-toi d’un objet, puis Regarder.</p>
+      <p class="hint">Ordinateur : flèches ou ZQSD pour marcher. La vue tourne dans le sens de la marche. Bouge la souris pour regarder autour, sans cliquer. Téléphone : pad, ou touche un endroit pour y aller. Glisse un doigt pour regarder. Approche-toi d’un objet, puis Regarder. Le bouton 2D remet l’ancienne vue.</p>
       <button class="primary" data-action="start">Entrer</button>
     </section>
   `;
@@ -659,6 +850,7 @@ function renderTitle() {
 
 function renderEnd() {
   stopLoop();
+  disposeRoom3D();
   app.innerHTML = `
     <section class="screen">
       <h1>Bravo</h1>
@@ -808,13 +1000,16 @@ function renderPlay() {
         <div class="meta">
           <span class="level-label">Niveau ${state.level}</span>
           <span class="hearts" aria-label="${state.hearts} cœurs">${heartsLabel()}</span>
+          <button class="icon-btn" data-action="view">Vue</button>
+          <button class="icon-btn" data-action="mode">2D</button>
           <button class="icon-btn" data-action="sound" aria-label="${
             state.soundOn ? "Couper le son" : "Remettre le son"
           }">${state.soundOn ? "♪" : "∅"}</button>
         </div>
       </header>
       <section class="stage">
-        <canvas id="room"></canvas>
+        <canvas id="room" hidden></canvas>
+        <canvas id="room3d"></canvas>
         <div class="overlay-layer">${overlayHtml()}</div>
       </section>
       <p class="prompt"></p>
@@ -833,6 +1028,10 @@ function renderPlay() {
     </div>
   `;
   updatePrompt();
+  disposeRoom3D();
+  const room3d = document.querySelector("#room3d");
+  if (room3d) mountRoom3D(room3d);
+  syncViewUi();
   startLoop();
 }
 
@@ -901,6 +1100,12 @@ app.addEventListener("click", (event) => {
   const action = actionEl.dataset.action;
   if (action === "start") startLevel(1);
   if (action === "notes") openOverlay("notes");
+  if (action === "view" && state.view !== "flat") {
+    setView(state.view === "follow" ? "eyes" : "follow");
+  }
+  if (action === "mode") {
+    setView(state.view === "flat" ? "follow" : "flat");
+  }
   if (action === "look") {
     if (state.nearby) tryInteract(state.nearby.id);
     else {
@@ -923,16 +1128,137 @@ app.addEventListener("click", (event) => {
   if (action === "next") goNext();
 });
 
+const lookDrag = {
+  pointers: new Map(),
+  moved: false,
+  lastMid: null,
+};
+
+const hoverLook = {
+  x: null,
+  y: null,
+};
+
+function walkFrom3D(event) {
+  const canvas = document.querySelector("#room3d");
+  if (!canvas || state.overlay || state.view === "flat") return;
+  const hit = pickRoom3D(canvas, event.clientX, event.clientY);
+  if (!hit) return;
+  if (hit.kind === "object") {
+    const item = objectsForLevel().find((object) => object.id === hit.id);
+    if (!item) return;
+    if (isNear(item)) tryInteract(item.id);
+    else {
+      state.target = {
+        x: item.x + item.w / 2,
+        y: Math.min(ROOM.h - 50, item.y + item.h + 18),
+      };
+      state.feedback = "";
+    }
+    return;
+  }
+  state.target = {
+    x: Math.max(50, Math.min(ROOM.w - 50, hit.x)),
+    y: Math.max(50, Math.min(ROOM.h - 50, hit.y)),
+  };
+  state.feedback = "";
+}
+
+function lookMidpoint() {
+  const points = [...lookDrag.pointers.values()];
+  if (!points.length) return null;
+  const x = points.reduce((sum, point) => sum + point.x, 0) / points.length;
+  const y = points.reduce((sum, point) => sum + point.y, 0) / points.length;
+  return { x, y };
+}
+
+function turnView(dx, dy) {
+  state.yaw += dx * 0.01;
+  state.pitch = Math.max(-0.7, Math.min(0.45, state.pitch - dy * 0.006));
+}
+
 app.addEventListener("pointerdown", (event) => {
   const dirBtn = event.target.closest("[data-dir]");
-  if (!dirBtn) return;
+  if (dirBtn) {
+    event.preventDefault();
+    setStickFromDir(dirBtn.dataset.dir, true);
+    return;
+  }
+
+  const canvas = event.target.closest("#room3d");
+  if (!canvas || state.overlay || state.view === "flat") return;
   event.preventDefault();
-  setStickFromDir(dirBtn.dataset.dir, true);
+  lookDrag.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  if (lookDrag.pointers.size === 1) lookDrag.moved = false;
+  if (lookDrag.pointers.size >= 2) lookDrag.moved = true;
+  lookDrag.lastMid = lookMidpoint();
+  try {
+    canvas.setPointerCapture?.(event.pointerId);
+  } catch {
+    // Some browsers refuse capture; looking still works from move events.
+  }
 });
 
-window.addEventListener("pointerup", () => {
-  state.stick = { x: 0, y: 0 };
+window.addEventListener("pointermove", (event) => {
+  const canvas = document.querySelector("#room3d");
+  const overRoom =
+    canvas &&
+    !canvas.hidden &&
+    state.screen === "play" &&
+    !state.overlay &&
+    state.view !== "flat" &&
+    event.clientX >= canvas.getBoundingClientRect().left &&
+    event.clientX <= canvas.getBoundingClientRect().right &&
+    event.clientY >= canvas.getBoundingClientRect().top &&
+    event.clientY <= canvas.getBoundingClientRect().bottom;
+
+  if (event.pointerType === "mouse" && event.buttons === 0) {
+    if (!overRoom) {
+      hoverLook.x = null;
+      hoverLook.y = null;
+      return;
+    }
+    if (hoverLook.x == null) {
+      hoverLook.x = event.clientX;
+      hoverLook.y = event.clientY;
+      return;
+    }
+    const dx = event.clientX - hoverLook.x;
+    const dy = event.clientY - hoverLook.y;
+    hoverLook.x = event.clientX;
+    hoverLook.y = event.clientY;
+    if (Math.hypot(dx, dy) < 1) return;
+    turnView(dx, dy);
+    return;
+  }
+
+  if (!lookDrag.pointers.has(event.pointerId)) return;
+  lookDrag.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  const mid = lookMidpoint();
+  if (!mid || !lookDrag.lastMid) {
+    lookDrag.lastMid = mid;
+    return;
+  }
+  const dx = mid.x - lookDrag.lastMid.x;
+  const dy = mid.y - lookDrag.lastMid.y;
+  if (Math.hypot(dx, dy) > 4 || lookDrag.pointers.size >= 2) lookDrag.moved = true;
+  if (!lookDrag.moved) return;
+  turnView(dx, dy);
+  lookDrag.lastMid = mid;
 });
+
+function endLookPointer(event) {
+  state.stick = { x: 0, y: 0 };
+  if (!lookDrag.pointers.has(event.pointerId)) return;
+  const tap = lookDrag.pointers.size === 1 && !lookDrag.moved;
+  lookDrag.pointers.delete(event.pointerId);
+  lookDrag.lastMid = lookMidpoint();
+  if (tap) walkFrom3D(event);
+  if (!lookDrag.pointers.size) lookDrag.moved = false;
+}
+
+window.addEventListener("pointerup", endLookPointer);
+window.addEventListener("pointercancel", endLookPointer);
 
 window.addEventListener("keydown", (event) => {
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;

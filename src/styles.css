@@ -83,12 +83,17 @@ button {
 }
 
 .icon-btn {
-  width: 44px;
+  min-width: 44px;
   height: 44px;
+  padding: 0 10px;
   border: 0;
   border-radius: 12px;
   background: #3a2c22;
   color: #f4ead7;
+}
+
+.icon-btn[hidden] {
+  display: none;
 }
 
 .stage {
@@ -98,16 +103,23 @@ button {
   min-height: 0;
   border-radius: 18px;
   overflow: hidden;
-  background: #6b4a32;
-  box-shadow: inset 0 0 0 3px #8c6844;
+  background: #6d5540;
+  box-shadow: inset 0 0 0 3px #8a5a32;
 }
 
-#room {
+#room,
+#room3d {
   display: block;
   width: 100%;
   height: 100%;
   min-height: 0;
   touch-action: none;
+  user-select: none;
+}
+
+#room[hidden],
+#room3d[hidden] {
+  display: none;
 }
 
 .overlay-layer {
@@ -175,6 +187,12 @@ button {
   flex-direction: column;
   gap: 8px;
   width: 140px;
+}
+
+.action-col .notes-btn {
+  min-height: 40px;
+  padding: 6px 8px;
+  font-size: 0.92rem;
 }
 
 .look,

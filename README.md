@@ -1,6 +1,6 @@
 # La Pièce
 
-Jeu d’énigmes 2D, jouable dans le navigateur. Nom provisoire.
+Jeu d’énigmes, jouable dans le navigateur. Nom provisoire. Au départ, la pièce est en 3D. Le bouton **2D** remet l’ancienne vue.
 
 ## Lancer
 
@@ -14,8 +14,10 @@ Ouvre l’URL affichée.
 
 ## Contrôles
 
-- Ordinateur : flèches ou ZQSD pour marcher, E ou Espace pour regarder.
-- Téléphone : pad, ou toucher un endroit pour y aller, puis **Regarder**.
+- Ordinateur : flèches ou ZQSD pour marcher, E ou Espace pour regarder. La vue tourne dans le sens de la marche. Bouger la souris pour regarder autour, sans cliquer.
+- Téléphone : pad, ou toucher un endroit pour y aller, puis **Regarder**. La vue suit le déplacement. Glisser un doigt ou deux doigts pour regarder autour.
+- **Vue** passe de derrière le personnage aux yeux du personnage.
+- **2D** remet la pièce vue d’en haut.
 - Il faut s’approcher d’un objet pour l’utiliser.
 
 ## Niveaux actuels
