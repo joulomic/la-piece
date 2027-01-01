@@ -31,6 +31,8 @@ const state = {
   player: { x: 240, y: 250, facing: "up", vx: 0, vy: 0 },
   keys: new Set(),
   stick: { x: 0, y: 0 },
+  heldMove: { dx: 0, dy: 0 },
+  wishWorld: { dx: 0, dy: 0 },
   target: null,
   nearby: null,
   doorOpen: false,
@@ -258,6 +260,8 @@ function startLevel(level) {
   state.player = { x: 240, y: 250, facing: "up", vx: 0, vy: 0 };
   state.keys.clear();
   state.stick = { x: 0, y: 0 };
+  state.heldMove = { dx: 0, dy: 0 };
+  state.wishWorld = { dx: 0, dy: 0 };
   state.target = null;
   state.nearby = null;
   state.doorOpen = false;
@@ -457,9 +461,10 @@ function updateMotion() {
     state.player.facing = faceFromMove(state.player.vx, state.player.vy);
     const face = Math.atan2(state.player.vx, -state.player.vy);
     state.facingAngle = turnToward(state.facingAngle, face, 0.16);
-    if (state.view !== "flat") {
-      state.yaw = turnToward(state.yaw, state.facingAngle, 0.12);
-    }
+  }
+
+  if (state.view !== "flat" && speed > 0.12) {
+    state.yaw = turnToward(state.yaw, state.facingAngle, 0.12);
   }
 }
 
@@ -475,8 +480,26 @@ function currentMove() {
 
   if (dx || dy) {
     state.target = null;
-    return { dx, dy };
+    if (dx !== state.heldMove.dx || dy !== state.heldMove.dy) {
+      state.heldMove = { dx, dy };
+      if (state.view === "flat") {
+        state.wishWorld = { dx, dy };
+      } else {
+        const forward = -dy;
+        const lookX = Math.sin(state.yaw);
+        const lookZ = -Math.cos(state.yaw);
+        const rightX = Math.cos(state.yaw);
+        const rightZ = Math.sin(state.yaw);
+        state.wishWorld = {
+          dx: lookX * forward + rightX * dx,
+          dy: lookZ * forward + rightZ * dx,
+        };
+      }
+    }
+    return state.wishWorld;
   }
+
+  state.heldMove = { dx: 0, dy: 0 };
 
   if (state.target) {
     const tx = state.target.x - state.player.x;
@@ -789,6 +812,8 @@ function syncViewUi() {
 function setView(view) {
   state.view = view;
   state.pitch = view === "eyes" ? 0 : -0.18;
+  state.heldMove = { dx: 0, dy: 0 };
+  state.wishWorld = { dx: 0, dy: 0 };
   state.target = null;
   lookDrag.pointers.clear();
   lookDrag.moved = false;
