@@ -1,13 +1,20 @@
 import {
   accountsOnline,
+  answerDuo,
   answerInvite,
+  fetchDuo,
   fetchMe,
   fetchSocial,
+  inviteDuo,
+  leaveDuo,
   login,
   register,
   saveToken,
   savedToken,
+  sendDuoChat,
   sendInvite,
+  submitDuoCode,
+  syncDuo,
 } from "./account.js";
 import {
   disposeRoom3D,
@@ -24,6 +31,7 @@ const ALPHABET_HELP = [
 ].join("\n");
 
 const LAST_LEVEL = 12;
+const DUO_LEVELS = 4;
 const ROOM = { w: 480, h: 420 };
 const PLAYER_RADIUS = 14;
 const INTERACT_RANGE = 52;
@@ -36,6 +44,13 @@ const state = {
   accountMessage: "",
   social: { incoming: [], outgoing: [], friends: [] },
   invitePseudo: "",
+  duo: null,
+  duoLobby: { incoming: [], outgoing: [], session: null },
+  chatDraft: "",
+  duoBusy: false,
+  lastDuoSync: 0,
+  duoWatch: 0,
+  botGame: null,
   level: 1,
   hearts: 3,
   overlay: null,
@@ -256,7 +271,7 @@ function objectsForLevel() {
     { id: "door", label: "Porte", x: 208, y: 368, w: 64, h: 52 },
   ];
 
-  if ([2, 7, 10, 12].includes(state.level)) {
+  if (!state.duo && [2, 7, 10, 12].includes(state.level)) {
     if (state.secretBookRead) {
       items.push({ id: "secret-book", label: "Vieux livre", x: 200, y: 300, w: 36, h: 52 });
     } else {
@@ -277,7 +292,7 @@ function startLevel(level, arrive = false) {
   state.feedback = "";
   state.secretBookRead = false;
   state.notes = "";
-  state.puzzle = makePuzzle(level);
+  state.puzzle = state.duo?.puzzle || makePuzzle(level);
   state.player = arrive
     ? { x: 240, y: 348, facing: "up", vx: 0, vy: 0 }
     : { x: 240, y: 250, facing: "up", vx: 0, vy: 0 };
@@ -359,10 +374,59 @@ function closeOverlay() {
   syncOverlay();
 }
 
-function submitCode() {
+async function submitCode() {
   if (state.typed.length < 4) {
     state.feedback = "Le code a 4 chiffres.";
     syncOverlay();
+    return;
+  }
+
+  if (state.duo?.bot) {
+    const expected = state.botGame.levels[state.level - 1].a.code;
+    if (state.typed !== expected) {
+      missCode();
+      return;
+    }
+    state.overlay = null;
+    state.doorOpen = true;
+    state.doorSwing = 1;
+    state.duo.doorOpen = true;
+    playDoorSound();
+    syncOverlay();
+    updateHud();
+    maybeFinishBotLevel();
+    updatePrompt();
+    return;
+  }
+
+  if (state.duo) {
+    try {
+      const result = await submitDuoCode(state.typed);
+      if (!result.correct) {
+        missCode();
+        return;
+      }
+      applyDuoPayload(result.statusInfo);
+      state.overlay = null;
+      state.doorOpen = true;
+      state.doorSwing = 1;
+      playDoorSound();
+      syncOverlay();
+      updateHud();
+      if (state.duo?.finished) {
+        showDuoEnd();
+        return;
+      }
+      if (state.duo && state.duo.level !== state.level) {
+        state.duo.puzzle = result.statusInfo.session.puzzle;
+        startLevel(state.duo.level, true);
+        return;
+      }
+      updatePrompt();
+    } catch (error) {
+      state.feedback = error.message;
+      syncOverlay();
+    }
     return;
   }
 
@@ -372,13 +436,30 @@ function submitCode() {
     return;
   }
 
+  missCode();
+}
+
+function missCode() {
+
   state.hearts -= 1;
   state.typed = "";
   updateHud();
   if (state.hearts <= 0) {
-    state.feedback = "Plus de cœurs. On recommence cette pièce.";
+    state.feedback = state.duo
+      ? "Plus de cœurs. Tu peux réessayer."
+      : "Plus de cœurs. On recommence cette pièce.";
     syncOverlay();
-    window.setTimeout(() => startLevel(state.level), 1100);
+    window.setTimeout(() => {
+      if (state.duo) {
+        state.hearts = 3;
+        state.typed = "";
+        state.feedback = "";
+        updateHud();
+        syncOverlay();
+        return;
+      }
+      startLevel(state.level);
+    }, 1100);
     return;
   }
 
@@ -387,6 +468,14 @@ function submitCode() {
 }
 
 function goNext() {
+  if (state.duo) {
+    if (state.duo.finished || state.level >= DUO_LEVELS) {
+      showDuoEnd();
+      return;
+    }
+    startLevel(state.duo.level, true);
+    return;
+  }
   if (state.level < LAST_LEVEL) {
     startLevel(state.level + 1, true);
     return;
@@ -697,10 +786,18 @@ function updatePrompt() {
     return;
   }
   prompt.style.visibility = "visible";
-  if (state.nearby) {
+  if (state.duo && state.doorOpen) {
+    prompt.textContent = state.duo.friend?.doorOpen
+      ? "Les deux portes sont ouvertes."
+      : "Ta porte est ouverte. Attends ton ami.";
+  } else if (state.nearby) {
     prompt.textContent = `Appuie sur Regarder pour : ${state.nearby.label}`;
   } else if (state.feedback === "Approche-toi de cet objet.") {
     prompt.textContent = "Approche-toi de l’objet pour l’utiliser.";
+  } else if (state.duo?.bot) {
+    prompt.textContent = "Le bot va te dire ton code. Toi, envoie-lui le code de ton livre.";
+  } else if (state.duo) {
+    prompt.textContent = "Ton livre aide ton ami. Demande-lui ton code dans le chat.";
   } else {
     prompt.textContent = "Marche dans la pièce. Approche-toi d’un objet pour le regarder.";
   }
@@ -1003,7 +1100,51 @@ function tick() {
   }
   if (state.view === "flat") drawRoom(canvas);
   else drawRoom3D(state, objectsForLevel());
+  drawPeek();
+  if (state.duo?.bot) updateBot(dt);
+  else if (state.duo && performance.now() - state.lastDuoSync > 450) {
+    state.lastDuoSync = performance.now();
+    refreshDuo(true);
+  }
   state.loopId = window.requestAnimationFrame(tick);
+}
+
+function drawPeek() {
+  const canvas = document.querySelector("#peek");
+  if (!canvas || !state.duo) return;
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.max(96, Math.floor(rect.width));
+  const height = Math.max(78, Math.floor(rect.height));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  const ctx = canvas.getContext("2d");
+  const friend = state.duo.friend || { x: 240, y: 250, doorOpen: false, online: false };
+  ctx.fillStyle = "#6d4326";
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#e6d3b4";
+  ctx.fillRect(8, 8, width - 16, height - 16);
+  ctx.fillStyle = "#8a5630";
+  ctx.fillRect(14, 14, width - 28, height - 28);
+  ctx.fillStyle = "#8d3f38";
+  ctx.fillRect(width / 2 - 22, height / 2 - 12, 44, 24);
+  ctx.fillStyle = "#3a2418";
+  ctx.fillRect(width / 2 - 12, height - 22, 24, 12);
+  if (friend.doorOpen) {
+    ctx.fillStyle = "#1d1611";
+    ctx.fillRect(width / 2 - 8, height - 20, 16, 10);
+  }
+  const px = 16 + ((friend.x - 40) / 400) * (width - 40);
+  const py = 16 + ((friend.y - 40) / 340) * (height - 40);
+  ctx.fillStyle = friend.online ? "#2f5f8a" : "#7a736c";
+  ctx.beginPath();
+  ctx.arc(px, py, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#f4ead7";
+  ctx.font = "10px Palatino, Georgia, serif";
+  ctx.textAlign = "left";
+  ctx.fillText(friend.online ? state.duo.friendPseudo : "Pas là", 10, 18);
 }
 
 function startLoop() {
@@ -1060,6 +1201,186 @@ function renderAccount() {
   `;
 }
 
+function duoInviteHtml() {
+  return state.duoLobby.incoming
+    .map(
+      (invite) => `
+        <div class="duo-invite">
+          <p>${escapeHtml(invite.pseudo)} veut jouer en duo.</p>
+          <button class="small" data-action="accept-duo" data-id="${escapeHtml(invite.id)}">Accepter</button>
+          <button class="small" data-action="decline-duo" data-id="${escapeHtml(invite.id)}">Refuser</button>
+        </div>
+      `,
+    )
+    .join("");
+}
+
+function duoCode() {
+  return String(1000 + Math.floor(Math.random() * 9000));
+}
+
+function duoLetters() {
+  return Array.from({ length: 4 }, () => String.fromCharCode(65 + Math.floor(Math.random() * 9)));
+}
+
+function letterCode(letters) {
+  return letters.map((letter) => String(letter.charCodeAt(0) - 64)).join("");
+}
+
+function makeBotLevels() {
+  const codeA1 = duoCode();
+  const codeB1 = duoCode();
+  const lettersA = duoLetters();
+  const lettersB = duoLetters();
+  const shownA = duoCode();
+  const shownB = duoCode();
+  const leftA = 12 + Math.floor(Math.random() * 30);
+  const rightA = 11 + Math.floor(Math.random() * 28);
+  const leftB = 12 + Math.floor(Math.random() * 30);
+  const rightB = 11 + Math.floor(Math.random() * 28);
+  const side = (board, bookLetters, bookText, code) => ({ board, bookLetters, bookText, code });
+  return [
+    {
+      a: side("Ton livre a le code du bot. Le tien est dans son livre. Le bot va te le dire.", "", codeB1, codeA1),
+      b: side("", "", codeA1, codeB1),
+    },
+    {
+      a: side("Les lettres de ton livre sont pour le bot. A=1. Envoie-lui le code dans le chat.", lettersA.join(" "), "", letterCode(lettersB)),
+      b: side("", lettersB.join(" "), "", letterCode(lettersA)),
+    },
+    {
+      a: side("Le nombre de ton livre est pour le bot. Lis-le à l’envers, puis envoie le code.", "", shownA, shownB.split("").reverse().join("")),
+      b: side("", "", shownB, shownA.split("").reverse().join("")),
+    },
+    {
+      a: side("L’addition de ton livre est pour le bot. Envoie le résultat avec 4 chiffres.", "", `${leftA} + ${rightA}`, String(leftB + rightB).padStart(4, "0")),
+      b: side("", "", `${leftB} + ${rightB}`, String(leftA + rightA).padStart(4, "0")),
+    },
+  ];
+}
+
+function botSolvedCode() {
+  const side = state.botGame.levels[state.botGame.level - 1].b;
+  if (state.botGame.level === 2) return letterCode(side.bookLetters.split(" "));
+  if (state.botGame.level === 3) return side.bookText.split("").reverse().join("");
+  if (state.botGame.level === 4) {
+    const [left, right] = side.bookText.split(" + ").map(Number);
+    return String(left + right).padStart(4, "0");
+  }
+  return side.bookText;
+}
+
+function botSay(text) {
+  if (!state.duo?.bot) return;
+  state.duo.messages.push({
+    id: `bot-${state.duo.messages.length + 1}-${Date.now()}`,
+    pseudo: "Bot",
+    text,
+    mine: false,
+  });
+  syncDuoChat();
+}
+
+function startBotDuo() {
+  const levels = makeBotLevels();
+  state.botGame = {
+    levels,
+    level: 1,
+    told: false,
+    tellAt: performance.now() + 1400,
+    targetX: 90,
+    targetY: 250,
+  };
+  state.duo = {
+    id: "bot",
+    bot: true,
+    status: "playing",
+    level: 1,
+    friendPseudo: "Bot",
+    friend: { x: 240, y: 250, facing: "left", doorOpen: false, online: true },
+    doorOpen: false,
+    puzzle: {
+      board: levels[0].a.board,
+      bookLetters: levels[0].a.bookLetters,
+      bookText: levels[0].a.bookText,
+    },
+    messages: [],
+    waiting: false,
+    finished: false,
+  };
+  state.chatDraft = "";
+  startLevel(1);
+  botSay("Salut ! Je lis mon livre.");
+}
+
+function updateBot(dt) {
+  if (!state.botGame || !state.duo?.bot || state.screen !== "play") return;
+  const friend = state.duo.friend;
+  const dx = state.botGame.targetX - friend.x;
+  const dy = state.botGame.targetY - friend.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist > 2) {
+    const step = Math.min(dist, 70 * dt);
+    friend.x += (dx / dist) * step;
+    friend.y += (dy / dist) * step;
+  } else if (!state.botGame.told) {
+    state.botGame.targetX = 250;
+    state.botGame.targetY = 280;
+  }
+  if (!state.botGame.told && performance.now() >= state.botGame.tellAt) {
+    state.botGame.told = true;
+    botSay(`Ton code est ${botSolvedCode()}.`);
+  }
+}
+
+function handleBotChat(text) {
+  state.duo.messages.push({
+    id: `me-${state.duo.messages.length + 1}-${Date.now()}`,
+    pseudo: state.pseudo || "Toi",
+    text,
+    mine: true,
+  });
+  const found = text.match(/\d{4}/);
+  const expected = state.botGame.levels[state.botGame.level - 1].b.code;
+  if (!found) botSay("Envoie-moi mon code avec 4 chiffres.");
+  else if (found[0] !== expected) botSay("Ce n’est pas mon code. Relis ton livre.");
+  else {
+    state.botGame.botDoor = true;
+    state.duo.friend.doorOpen = true;
+    state.botGame.targetX = 240;
+    state.botGame.targetY = 350;
+    botSay("Merci, j’ouvre ma porte.");
+    maybeFinishBotLevel();
+  }
+  syncDuoChat();
+}
+
+function maybeFinishBotLevel() {
+  if (!state.duo?.bot || !state.doorOpen || !state.botGame.botDoor) return;
+  if (state.botGame.level >= DUO_LEVELS) {
+    state.duo.finished = true;
+    showDuoEnd();
+    return;
+  }
+  state.botGame.level += 1;
+  state.botGame.told = false;
+  state.botGame.botDoor = false;
+  state.botGame.tellAt = performance.now() + 1400;
+  state.botGame.targetX = 90;
+  state.botGame.targetY = 250;
+  const side = state.botGame.levels[state.botGame.level - 1].a;
+  state.duo.level = state.botGame.level;
+  state.duo.doorOpen = false;
+  state.duo.friend = { x: 240, y: 250, facing: "left", doorOpen: false, online: true };
+  state.duo.puzzle = {
+    board: side.board,
+    bookLetters: side.bookLetters,
+    bookText: side.bookText,
+  };
+  startLevel(state.botGame.level, true);
+  botSay("Nouvelle pièce. Je relis mon livre.");
+}
+
 function renderTitle() {
   stopLoop();
   disposeRoom3D();
@@ -1068,15 +1389,195 @@ function renderTitle() {
       <h1>La Pièce</h1>
       <p>${state.pseudo ? `Bonjour ${escapeHtml(state.pseudo)}. ` : ""}Tu entres dans une salle. Marche, lis, cherche, réfléchis. Un cadenas attend le bon code.</p>
       <p class="hint">Ordinateur : flèches ou ZQSD pour marcher. La vue tourne dans le sens de la marche. Bouge la souris pour regarder autour, sans cliquer. Téléphone : pad, ou touche un endroit pour y aller. Glisse un doigt pour regarder. Approche-toi d’un objet, puis Regarder. Le bouton 2D remet l’ancienne vue.</p>
-      <button class="primary" data-action="start">Entrer</button>
+      ${duoInviteHtml()}
+      <p class="feedback">${escapeHtml(state.accountMessage)}</p>
+      <button class="primary" data-action="start">Jouer seul</button>
+      <button class="primary" data-action="duo-bot">Jouer en duo avec un bot</button>
       ${
         state.accountsOnline
-          ? `<button class="ghost light" data-action="friends">Amis</button>
+          ? `<button class="primary" data-action="duo">Jouer en duo</button>
+      <button class="ghost light" data-action="friends">Amis</button>
       <button class="ghost light" data-action="logout">Changer de pseudo</button>`
           : ""
       }
     </section>
   `;
+}
+
+function renderDuo() {
+  stopLoop();
+  disposeRoom3D();
+  const friends = state.social.friends
+    .map(
+      (friend) => `
+        <li>
+          <span>${escapeHtml(friend.pseudo)}</span>
+          <button class="small" data-action="invite-duo" data-pseudo="${escapeHtml(friend.pseudo)}">Inviter</button>
+        </li>
+      `,
+    )
+    .join("");
+  const outgoing = state.duoLobby.outgoing
+    .map((invite) => `<li><span>${escapeHtml(invite.pseudo)}</span><em>en attente</em></li>`)
+    .join("");
+  app.innerHTML = `
+    <section class="screen">
+      <h1>Duo</h1>
+      <p>Chacun est dans sa salle. Tu vois un peu la salle de ton ami. Dans le chat, vous vous dites les codes.</p>
+      <button class="primary" data-action="duo-bot">Jouer avec un bot</button>
+      ${duoInviteHtml()}
+      <p class="feedback">${escapeHtml(state.accountMessage)}</p>
+      <h2>Inviter un ami</h2>
+      <ul class="social-list">${friends || "<li>Ajoute d’abord un ami.</li>"}</ul>
+      <h2>Invitations envoyées</h2>
+      <ul class="social-list">${outgoing || "<li>Aucune invitation envoyée.</li>"}</ul>
+      <button class="ghost light" data-action="title">Retour</button>
+    </section>
+  `;
+}
+
+function showDuoEnd() {
+  stopLoop();
+  disposeRoom3D();
+  state.screen = "duo-end";
+  state.overlay = null;
+  state.cutscene = null;
+  app.innerHTML = `
+    <section class="screen">
+      <h1>Bravo</h1>
+      <p>Vous avez ouvert les quatre pièces ensemble.</p>
+      <button class="primary" data-action="leave-duo">Retour</button>
+    </section>
+  `;
+}
+
+function chatHtml() {
+  const messages = (state.duo?.messages || [])
+    .map(
+      (message) =>
+        `<p class="${message.mine ? "mine" : ""}"><strong>${escapeHtml(message.pseudo)}</strong> ${escapeHtml(message.text)}</p>`,
+    )
+    .join("");
+  return messages || "<p class=\"empty-chat\">Écris à ton ami pour donner le code.</p>";
+}
+
+function syncDuoChat() {
+  const box = document.querySelector(".duo-messages");
+  if (!box) return;
+  const key = (state.duo?.messages || []).map((message) => message.id).join(",");
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.innerHTML = chatHtml();
+  box.scrollTop = box.scrollHeight;
+}
+
+function applyDuoPayload(payload) {
+  if (!payload) return;
+  state.duoLobby = {
+    incoming: payload.incoming || [],
+    outgoing: payload.outgoing || [],
+    session: payload.session || null,
+  };
+  if (payload.session) state.duo = payload.session;
+}
+
+async function refreshDuo(fromPlay = false) {
+  if (state.duo?.bot) return;
+  if (!state.accountsOnline || !savedToken() || state.duoBusy) return;
+  if (state.screen === "account") return;
+  state.duoBusy = true;
+  try {
+    const payload =
+      fromPlay && state.duo && state.screen === "play"
+        ? await syncDuo({
+            x: state.player.x,
+            y: state.player.y,
+            facing: state.player.facing,
+          })
+        : await fetchDuo();
+    const previousInvite = state.duoLobby.incoming.map((invite) => invite.id).join(",");
+    const previousSession = state.duo?.id || "";
+    const previousLevel = state.duo?.level || 0;
+    const previousMessages = (state.duo?.messages || []).map((message) => message.id).join(",");
+    applyDuoPayload(payload);
+    const session = payload.session;
+
+    if (session?.status === "left" && state.screen !== "title" && state.screen !== "duo") {
+      state.accountMessage = "Ton ami a quitté la partie.";
+      await leaveDuo().catch(() => {});
+      state.duo = null;
+      state.screen = "title";
+      renderTitle();
+      return;
+    }
+
+    if (session?.finished && state.screen === "play") {
+      showDuoEnd();
+      return;
+    }
+
+    if (session?.status === "playing" && state.screen !== "play" && state.screen !== "duo-end") {
+      state.duo = session;
+      state.screen = "play";
+      startLevel(session.level);
+      return;
+    }
+
+    if (session?.status === "playing" && state.screen === "play" && session.level !== state.level) {
+      state.doorOpen = false;
+      startLevel(session.level, true);
+      return;
+    }
+
+    if (state.screen === "play" && state.duo) {
+      if (session?.doorOpen) {
+        state.doorOpen = true;
+        state.doorSwing = 1;
+      }
+      syncDuoChat();
+      updatePrompt();
+      return;
+    }
+
+    const nextInvite = state.duoLobby.incoming.map((invite) => invite.id).join(",");
+    const nextOutgoing = state.duoLobby.outgoing.map((invite) => invite.id).join(",");
+    if (
+      (state.screen === "title" || state.screen === "duo" || state.screen === "friends") &&
+      (previousInvite !== nextInvite || previousSession !== (session?.id || "") || previousLevel !== (session?.level || 0))
+    ) {
+      if (state.screen === "title") renderTitle();
+      else if (state.screen === "duo") renderDuo();
+    } else if (state.screen === "duo" && previousMessages !== nextOutgoing) {
+      renderDuo();
+    }
+  } catch {
+    // The next poll will try again.
+  } finally {
+    state.duoBusy = false;
+  }
+}
+
+function startDuoWatch() {
+  if (state.duoWatch) return;
+  state.duoWatch = window.setInterval(() => {
+    if (state.screen !== "play") refreshDuo(false);
+  }, 1200);
+}
+
+async function quitDuo() {
+  if (!state.duo?.bot) {
+    try {
+      await leaveDuo();
+    } catch {
+      // Leaving the local screen still matters if the request fails.
+    }
+  }
+  state.duo = null;
+  state.botGame = null;
+  state.chatDraft = "";
+  state.screen = "title";
+  state.accountMessage = "";
+  renderTitle();
 }
 
 function renderFriends() {
@@ -1271,10 +1772,11 @@ function renderPlay() {
       <header class="topbar">
         <h1>La Pièce</h1>
         <div class="meta">
-          <span class="level-label">Niveau ${state.level}</span>
+          <span class="level-label">${state.duo ? "Duo " : ""}Niveau ${state.level}</span>
           <span class="hearts" aria-label="${state.hearts} cœurs">${heartsLabel()}</span>
           <button class="icon-btn" data-action="view">Vue</button>
           <button class="icon-btn" data-action="mode">2D</button>
+          ${state.duo ? `<button class="icon-btn" data-action="leave-duo">Quitter</button>` : ""}
           <button class="icon-btn" data-action="sound" aria-label="${
             state.soundOn ? "Couper le son" : "Remettre le son"
           }">${state.soundOn ? "♪" : "∅"}</button>
@@ -1289,8 +1791,27 @@ function renderPlay() {
           <p class="cutscene-caption"></p>
           <button class="ghost light" data-action="skip-cutscene">Passer</button>
         </div>
+        ${
+          state.duo
+            ? `<div class="peek-frame">
+          <p>Salle de ${escapeHtml(state.duo.friendPseudo)}</p>
+          <canvas id="peek"></canvas>
+        </div>`
+            : ""
+        }
       </section>
       <p class="prompt"></p>
+      ${
+        state.duo
+          ? `<div class="duo-chat">
+        <div class="duo-messages">${chatHtml()}</div>
+        <form class="duo-form" data-chat>
+          <input name="text" maxlength="80" value="${escapeHtml(state.chatDraft)}" placeholder="${state.duo?.bot ? "Écris le code du bot" : "Écris le code à ton ami"}" />
+          <button class="small" type="submit">Envoyer</button>
+        </form>
+      </div>`
+          : ""
+      }
       <div class="controls">
         <div class="dpad" aria-label="Déplacement">
           <button class="dir up" data-dir="up" aria-label="Haut">▲</button>
@@ -1311,6 +1832,7 @@ function renderPlay() {
   if (room3d) mountRoom3D(room3d);
   syncViewUi();
   syncCutsceneUi();
+  syncDuoChat();
   startLoop();
 }
 
@@ -1318,7 +1840,9 @@ function render() {
   if (state.screen === "account") renderAccount();
   else if (state.screen === "title") renderTitle();
   else if (state.screen === "friends") renderFriends();
+  else if (state.screen === "duo") renderDuo();
   else if (state.screen === "end") renderEnd();
+  else if (state.screen === "duo-end") showDuoEnd();
   else renderPlay();
 }
 
@@ -1344,6 +1868,8 @@ async function boot() {
     const data = await fetchMe();
     state.pseudo = data.player.pseudo;
     state.screen = "title";
+    startDuoWatch();
+    refreshDuo(false);
   } catch {
     saveToken("");
     state.screen = "account";
@@ -1409,7 +1935,12 @@ app.addEventListener("click", (event) => {
 
   const action = actionEl.dataset.action;
   if (state.cutscene && action !== "skip-cutscene" && action !== "sound") return;
-  if (action === "start") startLevel(1);
+  if (action === "start") {
+    state.duo = null;
+    state.botGame = null;
+    startLevel(1);
+  }
+  if (action === "duo-bot") startBotDuo();
   if (action === "toggle-account") {
     state.accountMode = state.accountMode === "create" ? "login" : "create";
     state.accountMessage = "";
@@ -1432,9 +1963,55 @@ app.addEventListener("click", (event) => {
     state.accountMessage = "";
     renderTitle();
   }
+  if (action === "duo") {
+    state.accountMessage = "";
+    Promise.all([loadSocial(), refreshDuo(false)])
+      .then(() => {
+        state.screen = "duo";
+        renderDuo();
+      })
+      .catch((error) => {
+        state.accountMessage = error.message;
+        renderTitle();
+      });
+  }
+  if (action === "invite-duo") {
+    inviteDuo(actionEl.dataset.pseudo)
+      .then((payload) => {
+        applyDuoPayload(payload);
+        state.accountMessage = "Invitation duo envoyée.";
+        renderDuo();
+      })
+      .catch((error) => {
+        state.accountMessage = error.message;
+        renderDuo();
+      });
+  }
+  if (action === "accept-duo" || action === "decline-duo") {
+    answerDuo(actionEl.dataset.id, action === "accept-duo" ? "accept" : "decline")
+      .then((payload) => {
+        applyDuoPayload(payload);
+        if (payload.session?.status === "playing") {
+          state.duo = payload.session;
+          state.screen = "play";
+          startLevel(payload.session.level);
+          return;
+        }
+        state.accountMessage = "Invitation refusée.";
+        if (state.screen === "duo") renderDuo();
+        else renderTitle();
+      })
+      .catch((error) => {
+        state.accountMessage = error.message;
+        if (state.screen === "duo") renderDuo();
+        else renderTitle();
+      });
+  }
+  if (action === "leave-duo") quitDuo();
   if (action === "logout") {
     saveToken("");
     state.pseudo = "";
+    state.duo = null;
     state.screen = "account";
     state.accountMessage = "";
     renderAccount();
@@ -1636,13 +2213,37 @@ window.addEventListener("keydown", (event) => {
 app.addEventListener("input", (event) => {
   if (event.target.matches(".notes")) state.notes = event.target.value;
   if (event.target.matches("[data-invite] input")) state.invitePseudo = event.target.value;
+  if (event.target.matches("[data-chat] input")) state.chatDraft = event.target.value;
 });
 
 app.addEventListener("submit", async (event) => {
   const accountForm = event.target.closest("[data-account]");
   const inviteForm = event.target.closest("[data-invite]");
-  if (!accountForm && !inviteForm) return;
+  const chatForm = event.target.closest("[data-chat]");
+  if (!accountForm && !inviteForm && !chatForm) return;
   event.preventDefault();
+
+  if (chatForm) {
+    const text = chatForm.text.value.replace(/\s+/g, " ").trim().slice(0, 80);
+    if (state.duo?.bot) {
+      if (!text) return;
+      state.chatDraft = "";
+      chatForm.text.value = "";
+      handleBotChat(text);
+      return;
+    }
+    try {
+      const payload = await sendDuoChat(text);
+      applyDuoPayload(payload);
+      state.chatDraft = "";
+      chatForm.text.value = "";
+      syncDuoChat();
+    } catch (error) {
+      state.feedback = error.message;
+      updatePrompt();
+    }
+    return;
+  }
 
   if (accountForm) {
     const pseudo = accountForm.pseudo.value;
@@ -1656,7 +2257,9 @@ app.addEventListener("submit", async (event) => {
       state.pseudo = data.player.pseudo;
       state.accountMessage = "";
       state.screen = "title";
+      startDuoWatch();
       renderTitle();
+      refreshDuo(false);
     } catch (error) {
       state.accountMessage = error.message;
       renderAccount();

@@ -130,3 +130,72 @@ export async function answerInvite(id, action) {
   }
   return localApi(`/api/invites/${id}/${action}`, { method: "POST", body: "{}" });
 }
+
+export async function fetchDuo() {
+  await ensureMode();
+  if (mode === "online") return onlineCall("la_piece_duo_status", { p_token: savedToken() });
+  return localApi("/api/duo");
+}
+
+export async function inviteDuo(pseudo) {
+  await ensureMode();
+  if (mode === "online") {
+    return onlineCall("la_piece_duo_invite", { p_token: savedToken(), p_pseudo: pseudo });
+  }
+  return localApi("/api/duo/invite", {
+    method: "POST",
+    body: JSON.stringify({ pseudo }),
+  });
+}
+
+export async function answerDuo(id, action) {
+  await ensureMode();
+  if (mode === "online") {
+    return onlineCall("la_piece_duo_answer", { p_token: savedToken(), p_id: id, p_action: action });
+  }
+  return localApi(`/api/duo/invites/${id}/${action}`, { method: "POST", body: "{}" });
+}
+
+export async function syncDuo(player) {
+  await ensureMode();
+  if (mode === "online") {
+    return onlineCall("la_piece_duo_sync", {
+      p_token: savedToken(),
+      p_x: player.x,
+      p_y: player.y,
+      p_facing: player.facing,
+    });
+  }
+  return localApi("/api/duo/sync", {
+    method: "POST",
+    body: JSON.stringify(player),
+  });
+}
+
+export async function sendDuoChat(text) {
+  await ensureMode();
+  if (mode === "online") {
+    return onlineCall("la_piece_duo_chat", { p_token: savedToken(), p_text: text });
+  }
+  return localApi("/api/duo/chat", {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  });
+}
+
+export async function submitDuoCode(code) {
+  await ensureMode();
+  if (mode === "online") {
+    return onlineCall("la_piece_duo_submit", { p_token: savedToken(), p_code: code });
+  }
+  return localApi("/api/duo/submit", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+}
+
+export async function leaveDuo() {
+  await ensureMode();
+  if (mode === "online") return onlineCall("la_piece_duo_leave", { p_token: savedToken() });
+  return localApi("/api/duo/leave", { method: "POST", body: "{}" });
+}
