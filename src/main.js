@@ -29,6 +29,7 @@ const INTERACT_RANGE = 52;
 
 const state = {
   screen: "account",
+  accountsOnline: true,
   pseudo: "",
   accountMode: "create",
   accountMessage: "",
@@ -914,11 +915,15 @@ function renderTitle() {
   app.innerHTML = `
     <section class="screen">
       <h1>La Pièce</h1>
-      <p>Bonjour ${escapeHtml(state.pseudo)}. Tu entres dans une salle. Marche, lis, cherche, réfléchis. Un cadenas attend le bon code.</p>
+      <p>${state.pseudo ? `Bonjour ${escapeHtml(state.pseudo)}. ` : ""}Tu entres dans une salle. Marche, lis, cherche, réfléchis. Un cadenas attend le bon code.</p>
       <p class="hint">Ordinateur : flèches ou ZQSD pour marcher. La vue tourne dans le sens de la marche. Bouge la souris pour regarder autour, sans cliquer. Téléphone : pad, ou touche un endroit pour y aller. Glisse un doigt pour regarder. Approche-toi d’un objet, puis Regarder. Le bouton 2D remet l’ancienne vue.</p>
       <button class="primary" data-action="start">Entrer</button>
-      <button class="ghost light" data-action="friends">Amis</button>
-      <button class="ghost light" data-action="logout">Changer de pseudo</button>
+      ${
+        state.accountsOnline
+          ? `<button class="ghost light" data-action="friends">Amis</button>
+      <button class="ghost light" data-action="logout">Changer de pseudo</button>`
+          : ""
+      }
     </section>
   `;
 }
@@ -1164,7 +1169,27 @@ async function loadSocial() {
   state.social = await fetchSocial();
 }
 
+async function accountsOnline() {
+  try {
+    const headers = {};
+    const token = savedToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const response = await fetch("/api/me", { headers });
+    return (response.headers.get("content-type") || "").includes("application/json");
+  } catch {
+    return false;
+  }
+}
+
 async function boot() {
+  state.accountsOnline = await accountsOnline();
+  if (!state.accountsOnline) {
+    saveToken("");
+    state.pseudo = "";
+    state.screen = "title";
+    render();
+    return;
+  }
   if (!savedToken()) {
     state.screen = "account";
     render();
@@ -1441,7 +1466,14 @@ function endLookPointer(event) {
 window.addEventListener("pointerup", endLookPointer);
 window.addEventListener("pointercancel", endLookPointer);
 
+function typingInField(event) {
+  const field = event.target;
+  if (!field || typeof field.closest !== "function") return false;
+  return Boolean(field.closest("input, textarea, select, [contenteditable='true']"));
+}
+
 window.addEventListener("keydown", (event) => {
+  if (typingInField(event)) return;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "a", "d", "w", "s", "q", "z", "e", " "].includes(key) || ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
     event.preventDefault();
