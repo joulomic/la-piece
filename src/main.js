@@ -53,6 +53,10 @@ const state = {
   target: null,
   nearby: null,
   doorOpen: false,
+  doorSwing: 0,
+  cutscene: null,
+  fade: 0,
+  lastTick: 0,
   loopId: 0,
   view: "follow",
   yaw: 0,
@@ -263,7 +267,7 @@ function objectsForLevel() {
   return items;
 }
 
-function startLevel(level) {
+function startLevel(level, arrive = false) {
   stopLoop();
   state.screen = "play";
   state.level = level;
@@ -274,14 +278,20 @@ function startLevel(level) {
   state.secretBookRead = false;
   state.notes = "";
   state.puzzle = makePuzzle(level);
-  state.player = { x: 240, y: 250, facing: "up", vx: 0, vy: 0 };
+  state.player = arrive
+    ? { x: 240, y: 348, facing: "up", vx: 0, vy: 0 }
+    : { x: 240, y: 250, facing: "up", vx: 0, vy: 0 };
   state.keys.clear();
   state.stick = { x: 0, y: 0 };
   state.heldMove = { dx: 0, dy: 0 };
   state.wishWorld = { dx: 0, dy: 0 };
   state.target = null;
   state.nearby = null;
-  state.doorOpen = false;
+  state.doorOpen = arrive;
+  state.doorSwing = arrive ? 1 : 0;
+  state.cutscene = arrive ? { kind: "arrive", phase: "in", t: 0 } : null;
+  state.fade = arrive ? 1 : 0;
+  state.lastTick = 0;
   state.yaw = 0;
   state.facingAngle = 0;
   state.walkPhase = 0;
@@ -357,10 +367,7 @@ function submitCode() {
   }
 
   if (state.typed === state.puzzle.code) {
-    state.doorOpen = true;
-    state.overlay = "bravo";
-    playDoorSound();
-    syncOverlay();
+    beginExitCutscene();
     updateHud();
     return;
   }
@@ -381,13 +388,150 @@ function submitCode() {
 
 function goNext() {
   if (state.level < LAST_LEVEL) {
-    startLevel(state.level + 1);
+    startLevel(state.level + 1, true);
     return;
   }
   stopLoop();
   state.screen = "end";
   state.overlay = null;
+  state.cutscene = null;
+  state.fade = 0;
   render();
+}
+
+function beginExitCutscene() {
+  state.overlay = null;
+  state.doorOpen = true;
+  state.doorSwing = 0;
+  state.fade = 0;
+  state.cutscene = {
+    kind: "exit",
+    phase: "open",
+    t: 0,
+  };
+  state.keys.clear();
+  state.stick = { x: 0, y: 0 };
+  state.target = null;
+  state.nearby = null;
+  playDoorSound();
+  syncOverlay();
+  syncCutsceneUi();
+  updatePrompt();
+}
+
+function faceToward(x, y) {
+  const dx = x - state.player.x;
+  const dy = y - state.player.y;
+  if (Math.hypot(dx, dy) < 1) return;
+  const face = Math.atan2(dx, -dy);
+  state.facingAngle = face;
+  state.yaw = face;
+  state.player.facing = faceFromMove(dx, dy);
+}
+
+function moveCutscenePlayer(tx, ty, speed, dt) {
+  const dx = tx - state.player.x;
+  const dy = ty - state.player.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 2) {
+    state.player.x = tx;
+    state.player.y = ty;
+    state.walkAmount = Math.max(0, state.walkAmount - dt * 3);
+    return true;
+  }
+  const step = Math.min(dist, speed * dt);
+  state.player.x += (dx / dist) * step;
+  state.player.y += (dy / dist) * step;
+  state.walkAmount = 1;
+  state.walkPhase += dt * 10;
+  faceToward(tx, ty);
+  return false;
+}
+
+function finishExitCutscene() {
+  state.cutscene = null;
+  state.fade = 0;
+  goNext();
+}
+
+function finishArriveCutscene() {
+  state.cutscene = null;
+  state.fade = 0;
+  state.doorOpen = false;
+  state.doorSwing = 0;
+  state.walkAmount = 0;
+  state.yaw = 0;
+  state.facingAngle = 0;
+  syncCutsceneUi();
+  updatePrompt();
+}
+
+function skipCutscene() {
+  if (!state.cutscene) return;
+  if (state.cutscene.kind === "exit") finishExitCutscene();
+  else finishArriveCutscene();
+}
+
+function updateCutscene(dt) {
+  const cut = state.cutscene;
+  if (!cut) return;
+  cut.t += dt;
+
+  if (cut.kind === "exit") {
+    if (cut.phase === "open") {
+      state.doorSwing = Math.min(1, cut.t / 0.9);
+      faceToward(240, 368);
+      state.walkAmount = 0;
+      if (cut.t >= 1.15) {
+        cut.phase = "walk";
+        cut.t = 0;
+      }
+    } else if (cut.phase === "walk") {
+      if (moveCutscenePlayer(240, 358, 78, dt)) {
+        cut.phase = "through";
+        cut.t = 0;
+      }
+    } else if (cut.phase === "through") {
+      moveCutscenePlayer(240, 366, 42, dt);
+      state.fade = Math.min(1, Math.max(0, (cut.t - 0.25) / 0.7));
+      if (cut.t >= 1.05) finishExitCutscene();
+    }
+  } else if (cut.phase === "in") {
+    state.fade = Math.max(0, 1 - cut.t / 0.45);
+    faceToward(240, 286);
+    moveCutscenePlayer(240, 286, 72, dt);
+    if (cut.t >= 1.35) {
+      cut.phase = "close";
+      cut.t = 0;
+    }
+  } else if (cut.phase === "close") {
+    state.fade = 0;
+    state.doorSwing = Math.max(0, 1 - cut.t / 0.5);
+    state.walkAmount = Math.max(0, state.walkAmount - dt * 3);
+    if (cut.t >= 0.55) finishArriveCutscene();
+  }
+
+  syncCutsceneUi();
+}
+
+function cutsceneCaption() {
+  if (!state.cutscene) return "";
+  if (state.cutscene.kind === "arrive") return `Niveau ${state.level}`;
+  if (state.cutscene.phase === "open") return "Bravo. La porte s’ouvre.";
+  if (state.level >= LAST_LEVEL) return "Tu sors de la dernière pièce.";
+  return "Tu passes à la porte suivante.";
+}
+
+function syncCutsceneUi() {
+  const fade = document.querySelector(".cutscene-fade");
+  const box = document.querySelector(".cutscene");
+  const caption = document.querySelector(".cutscene-caption");
+  const shell = document.querySelector(".shell");
+  if (fade) fade.style.opacity = String(state.fade || 0);
+  if (shell) shell.classList.toggle("cutscene-on", Boolean(state.cutscene));
+  if (!box || !caption) return;
+  box.hidden = !state.cutscene;
+  caption.textContent = cutsceneCaption();
 }
 
 function tryInteract(id) {
@@ -548,7 +692,7 @@ function updateNearby() {
 function updatePrompt() {
   const prompt = document.querySelector(".prompt");
   if (!prompt) return;
-  if (state.overlay) {
+  if (state.overlay || state.cutscene) {
     prompt.style.visibility = "hidden";
     return;
   }
@@ -678,11 +822,12 @@ function drawRoom(canvas) {
     if (item.id === "door") {
       ctx.fillStyle = "#3a2418";
       ctx.fillRect(item.x, item.y, item.w, item.h);
-      if (state.doorOpen) {
+      if (state.doorOpen || state.doorSwing > 0.05) {
+        const swing = state.doorSwing || (state.doorOpen ? 1 : 0);
         ctx.fillStyle = "#1d1611";
         ctx.fillRect(item.x + 8, item.y + 6, item.w - 16, item.h - 6);
         ctx.fillStyle = "#8a6238";
-        ctx.fillRect(item.x + 4, item.y + 6, 10, item.h - 6);
+        ctx.fillRect(item.x + 4, item.y + 6, Math.max(4, 10 + swing * 8), item.h - 6);
       } else {
         ctx.fillStyle = "#8a5a32";
         ctx.fillRect(item.x + 6, item.y + 6, item.w - 12, item.h - 6);
@@ -847,7 +992,12 @@ function tick() {
   }
   if (state.view === "flat") resizeCanvas(canvas);
   else resizeRoom3D(canvas);
-  if (!state.overlay) {
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - (state.lastTick || now)) / 1000);
+  state.lastTick = now;
+  if (state.cutscene) {
+    updateCutscene(dt);
+  } else if (!state.overlay) {
     updateMotion();
     updateNearby();
   }
@@ -1134,6 +1284,11 @@ function renderPlay() {
         <canvas id="room" hidden></canvas>
         <canvas id="room3d"></canvas>
         <div class="overlay-layer">${overlayHtml()}</div>
+        <div class="cutscene-fade"></div>
+        <div class="cutscene" hidden>
+          <p class="cutscene-caption"></p>
+          <button class="ghost light" data-action="skip-cutscene">Passer</button>
+        </div>
       </section>
       <p class="prompt"></p>
       <div class="controls">
@@ -1155,6 +1310,7 @@ function renderPlay() {
   const room3d = document.querySelector("#room3d");
   if (room3d) mountRoom3D(room3d);
   syncViewUi();
+  syncCutsceneUi();
   startLoop();
 }
 
@@ -1221,7 +1377,7 @@ app.addEventListener("click", (event) => {
     return;
   }
 
-  if (canvas && !state.overlay) {
+  if (canvas && !state.overlay && !state.cutscene) {
     const point = canvasPoint(canvas, event);
     const hit = objectsForLevel().find(
       (item) =>
@@ -1252,6 +1408,7 @@ app.addEventListener("click", (event) => {
   }
 
   const action = actionEl.dataset.action;
+  if (state.cutscene && action !== "skip-cutscene" && action !== "sound") return;
   if (action === "start") startLevel(1);
   if (action === "toggle-account") {
     state.accountMode = state.accountMode === "create" ? "login" : "create";
@@ -1321,6 +1478,7 @@ app.addEventListener("click", (event) => {
   }
   if (action === "submit") submitCode();
   if (action === "next") goNext();
+  if (action === "skip-cutscene") skipCutscene();
 });
 
 const lookDrag = {
@@ -1336,7 +1494,7 @@ const hoverLook = {
 
 function walkFrom3D(event) {
   const canvas = document.querySelector("#room3d");
-  if (!canvas || state.overlay || state.view === "flat") return;
+  if (!canvas || state.overlay || state.cutscene || state.view === "flat") return;
   const hit = pickRoom3D(canvas, event.clientX, event.clientY);
   if (!hit) return;
   if (hit.kind === "object") {
@@ -1381,7 +1539,7 @@ app.addEventListener("pointerdown", (event) => {
   }
 
   const canvas = event.target.closest("#room3d");
-  if (!canvas || state.overlay || state.view === "flat") return;
+  if (!canvas || state.overlay || state.cutscene || state.view === "flat") return;
   event.preventDefault();
   lookDrag.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   if (lookDrag.pointers.size === 1) lookDrag.moved = false;
@@ -1401,6 +1559,7 @@ window.addEventListener("pointermove", (event) => {
     !canvas.hidden &&
     state.screen === "play" &&
     !state.overlay &&
+    !state.cutscene &&
     state.view !== "flat" &&
     event.clientX >= canvas.getBoundingClientRect().left &&
     event.clientX <= canvas.getBoundingClientRect().right &&
@@ -1467,7 +1626,7 @@ window.addEventListener("keydown", (event) => {
   if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "a", "d", "w", "s", "q", "z", "e", " "].includes(key) || ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
     event.preventDefault();
   }
-  if (state.screen !== "play" || state.overlay) return;
+  if (state.screen !== "play" || state.overlay || state.cutscene) return;
   state.keys.add(event.key.length === 1 ? event.key.toLowerCase() : event.key);
   if (event.key.toLowerCase() === "e" || event.key === " ") {
     if (state.nearby) tryInteract(state.nearby.id);

@@ -398,7 +398,10 @@ function syncObjects(objects, state) {
       }
     } else if (item.id === "door") {
       mesh.position.set(cx, 0, item.y + 8);
-      if (doorPivot) doorPivot.rotation.y = state.doorOpen ? -1.15 : 0;
+      if (doorPivot) {
+        const swing = state.doorSwing ?? (state.doorOpen ? 1 : 0);
+        doorPivot.rotation.y = -1.15 * swing;
+      }
     } else if (item.id === "lock") {
       mesh.position.set(cx, 0, cz);
     } else if (item.id === "book" || item.id === "secret-book") {
@@ -524,14 +527,18 @@ export function drawRoom3D(state, objects) {
   if (!renderer || !scene || !camera || !player) return;
   syncObjects(objects, state);
 
-  player.visible = state.view !== "eyes";
+  player.visible = state.cutscene ? true : state.view !== "eyes";
   player.position.set(state.player.x, 0, state.player.y);
   player.rotation.y = state.facingAngle ?? state.yaw;
   animatePlayer(state);
 
   const lookX = Math.sin(state.yaw);
   const lookZ = -Math.cos(state.yaw);
-  if (state.view === "eyes") {
+  if (state.cutscene) {
+    const arriving = state.cutscene.kind === "arrive";
+    camera.position.set(arriving ? 330 : 150, 132, arriving ? 236 : 214);
+    camera.lookAt(arriving ? 236 : 242, 34, arriving ? 352 : 368);
+  } else if (state.view === "eyes") {
     camera.position.set(state.player.x, 38, state.player.y);
     camera.lookAt(
       state.player.x + lookX * 80,
