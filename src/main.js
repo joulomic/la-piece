@@ -1,4 +1,5 @@
 import {
+  accountsOnline,
   answerInvite,
   fetchMe,
   fetchSocial,
@@ -1167,18 +1168,6 @@ function render() {
 
 async function loadSocial() {
   state.social = await fetchSocial();
-}
-
-async function accountsOnline() {
-  try {
-    const headers = {};
-    const token = savedToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const response = await fetch("/api/me", { headers });
-    return (response.headers.get("content-type") || "").includes("application/json");
-  } catch {
-    return false;
-  }
 }
 
 async function boot() {

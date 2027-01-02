@@ -14,6 +14,8 @@ npm run dev
 
 Ouvre l’URL affichée.
 
+En ligne, le jeu est ici : https://tao.hatchlab.fr/
+
 Au premier écran, choisis un pseudo et un mot secret. Le pseudo reste pris : un autre joueur ne peut pas l’utiliser. Le bouton **Amis** sert à inviter un joueur, puis à accepter ou refuser une invitation.
 
 ## Contrôles
